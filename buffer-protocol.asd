@@ -1,5 +1,5 @@
 (defsystem "buffer-protocol"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "Typed, sliceable, Lisp / static / foreign-backed buffers and bulk copies for cl-stack"
   :author "egao1980"
   :license "MIT"

@@ -10,7 +10,7 @@
    #:buffer #:bufferp #:buffer-kind #:buffer-element-type #:buffer-length #:buffer-offset
    #:buffer-read-only-p #:buffer-released-p #:buffer-byte-length
    #:make-buffer #:wrap-vector #:wrap-foreign
-   #:retain #:release #:with-buffer
+   #:retain #:release #:with-buffer #:buffer-reference-count
    #:buffer-slice #:buffer-ref #:buffer-vector #:buffer-to-vector #:buffer-copy
    #:with-buffer-pointer #:buffer-pointer
    ;; octet builder
