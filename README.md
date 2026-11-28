@@ -27,7 +27,9 @@ Typed, sliceable buffers and bulk copies for [cl-stack](https://github.com/egao1
 |--|--|
 | element types | `:u8 :i8 :u16 :i16 :u32 :i32 :u64 :i64 :f32 :f64` (Arrow / C names) |
 | `make-buffer n &key element-type kind initial-element read-only` | `:lisp` (GC), `:static` (static-vectors: `aref`-able, stable address), `:foreign` (`foreign-alloc`) |
-| `wrap-vector v &key start end` / `wrap-foreign ptr n &key release` | views over existing storage, no copy; `release` runs with the last reference |
+| `wrap-vector v &key start end` / `wrap-foreign ptr n &key release owner` | views over existing storage, no copy; `release` runs with the last reference; `:owner buf` shares `buf`'s owner instead (many views of one foreign allocation, e.g. an imported Arrow array, freed once) |
+| `make-buffer … :kind :foreign :alignment 64 :initialize nil` | aligned foreign memory, optionally left uninitialized for a bulk copy |
+| `buffer-reference-count` | references still held on a buffer's owner |
 | `buffer-slice b start end` | a view sharing storage and owner (retains it) |
 | `retain` / `release` / `with-buffer` | one reference per header; the last release frees `:static` / `:foreign` storage |
 | `buffer-ref` / `(setf buffer-ref)`, `buffer-vector` | element access; the raw Lisp vector of `:lisp` / `:static` buffers (offset in `buffer-offset`) |
@@ -39,7 +41,7 @@ Typed, sliceable buffers and bulk copies for [cl-stack](https://github.com/egao1
 
 **Implementations:** SBCL, CCL, ECL as specialized vectors. ABCL stores floats and 64-bit integers boxed in Lisp arrays, so its copies fall back to per-element loops; its zero-copy route (FFM `MemorySegment` / direct `ByteBuffer`) is planned, see the research doc.
 
-Not yet: pooled buffers (http2's pool folds in later), Arrow C Data Interface (arrow-protocol), I/O integration.
+Used by arrow-protocol's C Data Interface (`arrow-protocol/c-data`). Not yet: pooled buffers (http2's pool folds in later), I/O integration.
 
 ## License
 

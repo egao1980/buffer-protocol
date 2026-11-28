@@ -62,9 +62,24 @@
 (defun %zero (type)
   (case type (:f32 0f0) (:f64 0d0) (t 0)))
 
-(defun make-buffer (length &key (element-type :u8) (kind :lisp) initial-element read-only)
+(defun %aligned-alloc (octets alignment)
+  "(values aligned-pointer raw-pointer): OCTETS (at least 1) at an ALIGNMENT
+   (a power of two) boundary inside one foreign-alloc'd block."
+  (let* ((raw (cffi:foreign-alloc :uint8 :count (+ (max octets 1) (1- alignment))))
+         (misalign (logand (cffi:pointer-address raw) (1- alignment))))
+    (values (if (zerop misalign) raw (cffi:inc-pointer raw (- alignment misalign))) raw)))
+
+(defun %memset (pointer byte n)
+  (when (plusp n)
+    (cffi:foreign-funcall "memset" :pointer pointer :int byte :size n :pointer)))
+
+(defun make-buffer (length &key (element-type :u8) (kind :lisp) initial-element read-only
+                            (initialize t) alignment)
   "A fresh buffer of LENGTH ELEMENT-TYPE elements. KIND :LISP (GC), :STATIC
-   (static-vectors: aref-able with a stable address) or :FOREIGN (foreign-alloc)."
+   (static-vectors: aref-able with a stable address) or :FOREIGN (foreign-alloc).
+   :FOREIGN only: ALIGNMENT (a power of two, e.g. 64 for Arrow) aligns the
+   first element; INITIALIZE NIL leaves the memory as allocated (for a
+   buffer about to be overwritten by a bulk copy)."
   (check-type length (integer 0))
   (let ((ie (or initial-element (%zero element-type)))
         (lisp-type (element-lisp-type element-type)))
@@ -79,11 +94,19 @@
                        :owner (%owner (lambda () (static-vectors:free-static-vector v)) "static buffer")
                        :read-only-p read-only)))
       (:foreign
-       (let ((p (cffi:foreign-alloc (element-cffi-type element-type) :count (max length 1))))
-         (dotimes (i length) (setf (cffi:mem-aref p (element-cffi-type element-type) i) ie))
-         (%make-buffer :kind :foreign :element-type element-type :length length :base p
-                       :owner (%owner (lambda () (cffi:foreign-free p)) "foreign buffer")
-                       :read-only-p read-only))))))
+       (let ((octets (* (max length 1) (element-size element-type))))
+         (multiple-value-bind (p raw) (if alignment
+                                          (%aligned-alloc octets alignment)
+                                          (let ((p (cffi:foreign-alloc :uint8 :count octets)))
+                                            (values p p)))
+           (when initialize
+             (if (and (realp ie) (zerop ie))
+                 (%memset p 0 octets)
+                 (let ((ctype (element-cffi-type element-type)))
+                   (dotimes (i length) (setf (cffi:mem-aref p ctype i) ie)))))
+           (%make-buffer :kind :foreign :element-type element-type :length length :base p
+                         :owner (%owner (lambda () (cffi:foreign-free raw)) "foreign buffer")
+                         :read-only-p read-only)))))))
 
 (defun wrap-vector (vector &key element-type (start 0) end read-only)
   "A :LISP buffer over VECTOR[START, END) without copying. ELEMENT-TYPE defaults to VECTOR's."
@@ -93,12 +116,25 @@
     (%make-buffer :kind :lisp :element-type type :vector vector :offset start
                   :length (- end start) :owner (%owner nil "wrapped vector") :read-only-p read-only)))
 
-(defun wrap-foreign (pointer length &key (element-type :u8) release read-only (description "foreign memory"))
+(defun wrap-foreign (pointer length &key (element-type :u8) release read-only
+                                         (description "foreign memory") owner)
   "A :FOREIGN buffer over LENGTH elements at POINTER, without copying. RELEASE
    (a function of no arguments) runs when the last reference is released:
-   e.g. the producer's free, or an Arrow release callback."
-  (%make-buffer :kind :foreign :element-type element-type :base pointer :length length
-                :owner (%owner release description) :read-only-p read-only))
+   e.g. the producer's free, or an Arrow release callback. With OWNER (another
+   buffer, not released) the new header shares OWNER's owner instead and
+   retains it: many views of different types and addresses (an imported
+   Arrow array's buffers) then free their producer's memory once, with the
+   last release. RELEASE and OWNER are exclusive."
+  (when (and owner release)
+    (error 'buffer-error :buffer owner))
+  (let ((shared (when owner (buffer-owner (retain owner)))))
+    (%make-buffer :kind :foreign :element-type element-type :base pointer :length length
+                  :owner (or shared (%owner release description)) :read-only-p read-only)))
+
+(defun buffer-reference-count (b)
+  "References to B's owner still held (0 once its storage was released)."
+  (let ((state (owner-state (buffer-owner b))))
+    (if (owner-state-released state) 0 (owner-state-count state))))
 
 ;;; Lifetime
 
@@ -158,11 +194,20 @@
     (error 'buffer-bounds-error :buffer b :index i :length (buffer-length b)))
   (+ (buffer-offset b) i))
 
+(defmacro %foreign-case (type pointer index &optional (value nil value-p))
+  "MEM-AREF of POINTER at INDEX with the CFFI type of element TYPE known at
+   compile time in each branch (an inline load / store, not a type lookup)."
+  `(ecase ,type
+     ,@(loop for (key nil ctype) in +element-types+
+             collect `(,key ,(if value-p
+                                 `(setf (cffi:mem-aref ,pointer ,ctype ,index) ,value)
+                                 `(cffi:mem-aref ,pointer ,ctype ,index))))))
+
 (defun buffer-ref (b i)
   (%check b)
   (let ((j (%index b i)))
     (if (eq (buffer-kind b) :foreign)
-        (cffi:mem-aref (buffer-base b) (element-cffi-type (buffer-element-type b)) j)
+        (%foreign-case (buffer-element-type b) (buffer-base b) j)
         (aref (buffer-vector b) j))))
 
 (defun (setf buffer-ref) (value b i)
@@ -171,7 +216,7 @@
     (error 'buffer-read-only-error :buffer b))
   (let ((j (%index b i)))
     (if (eq (buffer-kind b) :foreign)
-        (setf (cffi:mem-aref (buffer-base b) (element-cffi-type (buffer-element-type b)) j) value)
+        (%foreign-case (buffer-element-type b) (buffer-base b) j value)
         (setf (aref (buffer-vector b) j) value))))
 
 (defun buffer-to-vector (b)
