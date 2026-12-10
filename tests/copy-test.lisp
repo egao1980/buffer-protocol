@@ -12,10 +12,12 @@
     (let* ((values (sample type 1000))
            (v (make-array 1000 :element-type (element-lisp-type type) :initial-contents values)))
       (cffi:with-foreign-object (p (element-cffi-type type) 1000)
-        (ok (= (* 1000 (element-size type)) (vector-to-foreign v p)) (format nil "~a bytes" type))
+        ;; :element-type: ABCL boxes some types, so V need not be specialized.
+        (ok (= (* 1000 (element-size type)) (vector-to-foreign v p :element-type type))
+            (format nil "~a bytes" type))
         (ok (equalp v (foreign-to-vector p 1000 :element-type type)) (format nil "~a round trip" type))
         (ok (equalp (subseq v 10 20)
-                    (progn (vector-to-foreign v p :start 10 :end 20)
+                    (progn (vector-to-foreign v p :start 10 :end 20 :element-type type)
                            (foreign-to-vector p 10 :element-type type)))
             (format nil "~a start/end" type))))))
 

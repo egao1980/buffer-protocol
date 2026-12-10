@@ -18,3 +18,13 @@ jobs:
       packages: read
     with:
       lisp: ecl
+
+  # ABCL: :static of every element type (foreign memory past u8/u16/u32, #4),
+  # copies around cffi-abcl's signed u16/u32 view.
+  test-abcl:
+    uses: egao1980/cl-repository/.github/workflows/test-system-impl.yml@main
+    permissions:
+      contents: read
+      packages: read
+    with:
+      lisp: abcl-bin
