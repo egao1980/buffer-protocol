@@ -22,4 +22,5 @@
    #:buffer-limit-exceeded #:buffer-limit-exceeded-limit #:buffer-limit-exceeded-actual
    #:buffer-alignment-unsupported #:buffer-alignment-unsupported-alignment
    #:buffer-alignment-unsupported-kind #:use-default-alignment #:static-alignment-supported-p
+   #:static-vector-element-type-p
    #:buffer-leaked))

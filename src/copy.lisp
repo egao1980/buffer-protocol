@@ -14,7 +14,12 @@
 (defun copy-foreign (dst src n) (memcpy dst src n))
 
 (defun %specialized-p (vector type)
-  (eq (element-type-of-vector vector) type))
+  "True when VECTOR is specialized for TYPE and CFFI lends its data for one
+   memcpy. ABCL: :U8 only. Its (unsigned-byte 16 / 32) vectors are specialized,
+   but cffi-abcl's WITH-POINTER-TO-VECTOR-DATA copies them back through a
+   signed view (TYPE-ERROR on values past the signed range)."
+  (and (eq (element-type-of-vector vector) type)
+       #+abcl (eq type :u8)))
 
 (defun foreign-to-vector (pointer count &key (element-type :u8))
   "A fresh vector of COUNT ELEMENT-TYPE elements read from POINTER."

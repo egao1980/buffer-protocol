@@ -33,7 +33,7 @@ Typed, sliceable buffers and bulk copies for [cl-stack](https://github.com/egao1
 | `buffer-reference-count` | references still held on a buffer's owner |
 | `buffer-slice b start end` | a view sharing storage and owner (retains it) |
 | `retain` / `release` / `with-buffer` | one reference per header; the last release frees `:static` / `:foreign` storage |
-| `buffer-ref` / `(setf buffer-ref)`, `buffer-vector` | element access; the raw Lisp vector of `:lisp` / `:static` buffers (offset in `buffer-offset`) |
+| `buffer-ref` / `(setf buffer-ref)`, `buffer-vector` | element access; the raw Lisp vector of `:lisp` / `:static` buffers (offset in `buffer-offset`; `nil` for an ABCL `:static` buffer that is foreign memory, see below) |
 | `buffer-to-vector`, `buffer-copy b &key kind` | one bulk copy out |
 | `buffer-pointer` (`:static` / `:foreign`), `with-buffer-pointer` | a foreign pointer; `:lisp` buffers are pinned for the body only (never block in it) |
 | conditions | `buffer-released-error`, `buffer-read-only-error`, `buffer-bounds-error`, `buffer-limit-exceeded`, `buffer-alignment-unsupported` (restart `use-default-alignment`); warning `buffer-leaked` (the finalizer backstop freed an unreleased owner) |
@@ -47,7 +47,10 @@ Where it can't be met, `make-buffer` signals `buffer-alignment-unsupported` (a `
 
 **Lifetime rule:** release what you create or slice (`with-buffer`). The finalizer only catches leaks; GC timing knows nothing about foreign memory.
 
-**Implementations:** SBCL, CCL, ECL as specialized vectors. ABCL stores floats and 64-bit integers boxed in Lisp arrays, so its copies fall back to per-element loops; its zero-copy route (FFM `MemorySegment` / direct `ByteBuffer`) is planned, see the research doc.
+**Implementations:** SBCL, CCL, ECL as specialized vectors. ABCL stores floats and 64-bit integers boxed in Lisp arrays, so its copies fall back to per-element loops; its zero-copy route (FFM `MemorySegment` / direct `ByteBuffer`) is planned, see the research doc. ABCL details:
+- `:static` is a static vector for `:u8 :u16 :u32` only (static-vectors makes nio buffers over JNA memory for those). Other element types get foreign memory: same stable address, release, `buffer-ref` and `buffer-pointer`, but `buffer-vector` is `nil`. `(static-vector-element-type-p type)` says which (#4).
+- `with-buffer-pointer` on a `:lisp` buffer hands out a pointer to a foreign copy, written back after the body (Java arrays have no address). Bulk copies use one memcpy for `:u8` only: cffi-abcl reads `(unsigned-byte 16 / 32)` back through a signed view.
+- Needs trivial-features 1.0.1 or later in the lock (`:64-bit` on a 64-bit JVM; 1.0 made CFFI's `:size` 4 bytes there, so `memcpy` got a cut length). Its asd has no `:version`, so the dependency cannot say so.
 
 Used by arrow-protocol's C Data Interface (`arrow-protocol/c-data`). Not yet: pooled buffers (http2's pool folds in later), I/O integration.
 

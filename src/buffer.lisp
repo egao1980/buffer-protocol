@@ -3,7 +3,10 @@
 ;;; A BUFFER is a typed view: KIND, ELEMENT-TYPE, OFFSET and LENGTH (both in
 ;;; elements) over one of
 ;;;   :lisp    a specialized Lisp vector (the GC owns it),
-;;;   :static  a static-vectors vector (aref-able, a stable address, freed on release),
+;;;   :static  a static-vectors vector (aref-able, a stable address, freed on release);
+;;;            where static-vectors cannot make that element type (ABCL: only
+;;;            u8 / u16 / u32), foreign memory with the same stable address and
+;;;            release, and no Lisp vector (BUFFER-VECTOR is NIL),
 ;;;   :foreign a foreign pointer (released by its owner's release function).
 ;;; Each header is one reference to a shared OWNER; BUFFER-SLICE retains it.
 ;;; The last RELEASE frees the storage. A released header signals
@@ -106,6 +109,31 @@
   (progn (assert (null alignment))
          (static-vectors:make-static-vector length :element-type lisp-type :initial-element initial-element)))
 
+(defun static-vector-element-type-p (element-type)
+  "True when a :STATIC buffer of ELEMENT-TYPE is a static-vectors vector here
+   (BUFFER-VECTOR aref-able). Else :STATIC is foreign memory: same stable
+   address and release, BUFFER-REF and BUFFER-POINTER work, BUFFER-VECTOR is
+   NIL. ABCL's static vectors are nio buffers over JNA memory, which exist for
+   (unsigned-byte 8 / 16 / 32) only (buffer-protocol#4)."
+  (declare (ignorable element-type))
+  #+abcl (member element-type '(:u8 :u16 :u32))
+  #-abcl t)
+
+(defun %foreign-storage (length element-type ie initialize alignment)
+  "→ pointer to the first element, raw pointer to free: LENGTH ELEMENT-TYPE
+   elements of foreign memory, set to IE when INITIALIZE."
+  (let ((octets (* (max length 1) (element-size element-type))))
+    (multiple-value-bind (p raw) (if alignment
+                                     (%aligned-alloc octets alignment)
+                                     (let ((p (cffi:foreign-alloc :uint8 :count octets)))
+                                       (values p p)))
+      (when initialize
+        (if (and (realp ie) (zerop ie))
+            (%memset p 0 octets)
+            (let ((ctype (element-cffi-type element-type)))
+              (dotimes (i length) (setf (cffi:mem-aref p ctype i) ie)))))
+      (values p raw))))
+
 (defun make-buffer (length &key (element-type :u8) (kind :lisp) initial-element read-only
                             (initialize t) alignment)
   "A fresh buffer of LENGTH ELEMENT-TYPE elements. KIND :LISP (GC), :STATIC
@@ -125,24 +153,21 @@
                      :vector (make-array length :element-type lisp-type :initial-element ie)
                      :owner (%owner nil "lisp buffer") :read-only-p read-only))
       (:static
-       (let ((v (%static-vector length lisp-type ie (%static-alignment alignment))))
-         (%make-buffer :kind :static :element-type element-type :length length :vector v
-                       :owner (%owner (lambda () (static-vectors:free-static-vector v)) "static buffer")
-                       :read-only-p read-only)))
+       (if (static-vector-element-type-p element-type)
+           (let ((v (%static-vector length lisp-type ie (%static-alignment alignment))))
+             (%make-buffer :kind :static :element-type element-type :length length :vector v
+                           :owner (%owner (lambda () (static-vectors:free-static-vector v)) "static buffer")
+                           :read-only-p read-only))
+           (multiple-value-bind (p raw)
+               (%foreign-storage length element-type ie t (%static-alignment alignment))
+             (%make-buffer :kind :static :element-type element-type :length length :base p
+                           :owner (%owner (lambda () (cffi:foreign-free raw)) "static buffer")
+                           :read-only-p read-only))))
       (:foreign
-       (let ((octets (* (max length 1) (element-size element-type))))
-         (multiple-value-bind (p raw) (if alignment
-                                          (%aligned-alloc octets alignment)
-                                          (let ((p (cffi:foreign-alloc :uint8 :count octets)))
-                                            (values p p)))
-           (when initialize
-             (if (and (realp ie) (zerop ie))
-                 (%memset p 0 octets)
-                 (let ((ctype (element-cffi-type element-type)))
-                   (dotimes (i length) (setf (cffi:mem-aref p ctype i) ie)))))
-           (%make-buffer :kind :foreign :element-type element-type :length length :base p
-                         :owner (%owner (lambda () (cffi:foreign-free raw)) "foreign buffer")
-                         :read-only-p read-only)))))))
+       (multiple-value-bind (p raw) (%foreign-storage length element-type ie initialize alignment)
+         (%make-buffer :kind :foreign :element-type element-type :length length :base p
+                       :owner (%owner (lambda () (cffi:foreign-free raw)) "foreign buffer")
+                       :read-only-p read-only))))))
 
 (defun wrap-vector (vector &key element-type (start 0) end read-only)
   "A :LISP buffer over VECTOR[START, END) without copying. ELEMENT-TYPE defaults to VECTOR's."
@@ -241,24 +266,26 @@
 
 (defun buffer-ref (b i)
   (%check b)
-  (let ((j (%index b i)))
-    (if (eq (buffer-kind b) :foreign)
-        (%foreign-case (buffer-element-type b) (buffer-base b) j)
-        (aref (buffer-vector b) j))))
+  (let ((j (%index b i))
+        (v (buffer-vector b)))
+    (if v
+        (aref v j)
+        (%foreign-case (buffer-element-type b) (buffer-base b) j))))
 
 (defun (setf buffer-ref) (value b i)
   (%check b)
   (when (buffer-read-only-p b)
     (error 'buffer-read-only-error :buffer b))
-  (let ((j (%index b i)))
-    (if (eq (buffer-kind b) :foreign)
-        (%foreign-case (buffer-element-type b) (buffer-base b) j value)
-        (setf (aref (buffer-vector b) j) value))))
+  (let ((j (%index b i))
+        (v (buffer-vector b)))
+    (if v
+        (setf (aref v j) value)
+        (%foreign-case (buffer-element-type b) (buffer-base b) j value))))
 
 (defun buffer-to-vector (b)
   "A fresh specialized vector with B's elements (one bulk copy)."
   (%check b)
-  (if (eq (buffer-kind b) :foreign)
+  (if (null (buffer-vector b))
       (foreign-to-vector (cffi:inc-pointer (buffer-base b)
                                            (* (buffer-offset b) (element-size (buffer-element-type b))))
                          (buffer-length b) :element-type (buffer-element-type b))
@@ -271,7 +298,10 @@
   (let ((off (* (buffer-offset b) (element-size (buffer-element-type b)))))
     (ecase (buffer-kind b)
       (:foreign (cffi:inc-pointer (buffer-base b) off))
-      (:static (cffi:inc-pointer (static-vectors:static-vector-pointer (buffer-vector b)) off))
+      (:static (cffi:inc-pointer (if (buffer-vector b)
+                                     (static-vectors:static-vector-pointer (buffer-vector b))
+                                     (buffer-base b))
+                                 off))
       (:lisp (error 'buffer-error :buffer b)))))
 
 (defmacro with-buffer-pointer ((var b) &body body)
@@ -282,10 +312,33 @@
     `(let ((,buf (%check ,b)))
        (flet ((,thunk (,var) ,@body))
          (if (eq (buffer-kind ,buf) :lisp)
+             #-abcl
              (cffi:with-pointer-to-vector-data (,ptr (buffer-vector ,buf))
                (,thunk (cffi:inc-pointer ,ptr (* (buffer-offset ,buf)
                                                  (element-size (buffer-element-type ,buf))))))
+             #+abcl (%call-with-copied-data ,buf #',thunk)
              (,thunk (buffer-pointer ,buf)))))))
+
+#+abcl
+(defun %call-with-copied-data (b function)
+  "ABCL: call FUNCTION with a pointer to a foreign copy of the :LISP buffer
+   B's elements, written back after unless B is read-only. Java arrays have
+   no address (cffi-abcl copies too, but u16 / u32 back through a signed view,
+   and ABCL boxes the other non-byte types)."
+  (let* ((type (buffer-element-type b))
+         (vector (buffer-vector b))
+         (start (buffer-offset b))
+         (n (buffer-length b))
+         (p (cffi:foreign-alloc :uint8 :count (max 1 (* n (element-size type))))))
+    (unwind-protect
+         (progn
+           (vector-to-foreign vector p :start start :end (+ start n) :element-type type)
+           (multiple-value-prog1 (funcall function p)
+             (unless (buffer-read-only-p b)
+               (let ((ctype (element-cffi-type type)))
+                 (dotimes (i n)
+                   (setf (aref vector (+ start i)) (cffi:mem-aref p ctype i)))))))
+      (cffi:foreign-free p))))
 
 (defun buffer-copy (b &key (kind :lisp))
   "A fresh, writable buffer of KIND holding a copy of B."
