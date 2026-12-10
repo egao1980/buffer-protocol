@@ -62,6 +62,9 @@
 (defun %zero (type)
   (case type (:f32 0f0) (:f64 0d0) (t 0)))
 
+(defun %power-of-two-p (n)
+  (= 1 (logcount n)))
+
 (defun %aligned-alloc (octets alignment)
   "(values aligned-pointer raw-pointer): OCTETS (at least 1) at an ALIGNMENT
    (a power of two) boundary inside one foreign-alloc'd block."
@@ -73,14 +76,47 @@
   (when (plusp n)
     (cffi:foreign-funcall "memset" :pointer pointer :int byte :size n :pointer)))
 
+(defun static-alignment-supported-p (alignment)
+  "True when a :STATIC buffer can start on an ALIGNMENT (a power of two)
+   boundary here. static-vectors aligns only on SBCL on Unix (Linux, macOS),
+   up to 4096; elsewhere it takes no alignment."
+  (declare (ignorable alignment))
+  #+(and sbcl unix) (<= alignment 4096)
+  #-(and sbcl unix) nil)
+
+(defun %static-alignment (alignment)
+  "The alignment to pass to static-vectors for a requested ALIGNMENT, or NIL
+   for its default (16 on SBCL). Signals BUFFER-ALIGNMENT-UNSUPPORTED (restart
+   USE-DEFAULT-ALIGNMENT) when it cannot be met."
+  (cond ((null alignment) nil)
+        ((static-alignment-supported-p alignment) (max 16 alignment))
+        (t (restart-case (error 'buffer-alignment-unsupported :kind :static :alignment alignment)
+             (use-default-alignment ()
+               :report "Allocate with static-vectors' default alignment."
+               nil)))))
+
+(defun %static-vector (length lisp-type initial-element alignment)
+  "A static vector; ALIGNMENT NIL or one %STATIC-ALIGNMENT returned."
+  #+(and sbcl unix)
+  (if alignment
+      (static-vectors:make-static-vector length :element-type lisp-type
+                                                :initial-element initial-element :alignment alignment)
+      (static-vectors:make-static-vector length :element-type lisp-type :initial-element initial-element))
+  #-(and sbcl unix)
+  (progn (assert (null alignment))
+         (static-vectors:make-static-vector length :element-type lisp-type :initial-element initial-element)))
+
 (defun make-buffer (length &key (element-type :u8) (kind :lisp) initial-element read-only
                             (initialize t) alignment)
   "A fresh buffer of LENGTH ELEMENT-TYPE elements. KIND :LISP (GC), :STATIC
    (static-vectors: aref-able with a stable address) or :FOREIGN (foreign-alloc).
-   :FOREIGN only: ALIGNMENT (a power of two, e.g. 64 for Arrow) aligns the
-   first element; INITIALIZE NIL leaves the memory as allocated (for a
+   ALIGNMENT (a power of two, e.g. 64 for Arrow) aligns the first element of a
+   :FOREIGN buffer, and of a :STATIC one where STATIC-ALIGNMENT-SUPPORTED-P
+   (else BUFFER-ALIGNMENT-UNSUPPORTED, restart USE-DEFAULT-ALIGNMENT); a :LISP
+   buffer has no stable address and ignores it. :FOREIGN only: INITIALIZE NIL leaves the memory as allocated (for a
    buffer about to be overwritten by a bulk copy)."
   (check-type length (integer 0))
+  (check-type alignment (or null (and (integer 1) (satisfies %power-of-two-p))))
   (let ((ie (or initial-element (%zero element-type)))
         (lisp-type (element-lisp-type element-type)))
     (ecase kind
@@ -89,7 +125,7 @@
                      :vector (make-array length :element-type lisp-type :initial-element ie)
                      :owner (%owner nil "lisp buffer") :read-only-p read-only))
       (:static
-       (let ((v (static-vectors:make-static-vector length :element-type lisp-type :initial-element ie)))
+       (let ((v (%static-vector length lisp-type ie (%static-alignment alignment))))
          (%make-buffer :kind :static :element-type element-type :length length :vector v
                        :owner (%owner (lambda () (static-vectors:free-static-vector v)) "static buffer")
                        :read-only-p read-only)))

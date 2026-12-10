@@ -29,13 +29,21 @@ Typed, sliceable buffers and bulk copies for [cl-stack](https://github.com/egao1
 | `make-buffer n &key element-type kind initial-element read-only` | `:lisp` (GC), `:static` (static-vectors: `aref`-able, stable address), `:foreign` (`foreign-alloc`) |
 | `wrap-vector v &key start end` / `wrap-foreign ptr n &key release owner` | views over existing storage, no copy; `release` runs with the last reference; `:owner buf` shares `buf`'s owner instead (many views of one foreign allocation, e.g. an imported Arrow array, freed once) |
 | `make-buffer … :kind :foreign :alignment 64 :initialize nil` | aligned foreign memory, optionally left uninitialized for a bulk copy |
+| `make-buffer … :kind :static :alignment 64` | aligned static vector where `static-alignment-supported-p`, else `buffer-alignment-unsupported` (below) |
 | `buffer-reference-count` | references still held on a buffer's owner |
 | `buffer-slice b start end` | a view sharing storage and owner (retains it) |
 | `retain` / `release` / `with-buffer` | one reference per header; the last release frees `:static` / `:foreign` storage |
 | `buffer-ref` / `(setf buffer-ref)`, `buffer-vector` | element access; the raw Lisp vector of `:lisp` / `:static` buffers (offset in `buffer-offset`) |
 | `buffer-to-vector`, `buffer-copy b &key kind` | one bulk copy out |
 | `buffer-pointer` (`:static` / `:foreign`), `with-buffer-pointer` | a foreign pointer; `:lisp` buffers are pinned for the body only (never block in it) |
-| conditions | `buffer-released-error`, `buffer-read-only-error`, `buffer-bounds-error`, `buffer-limit-exceeded`; warning `buffer-leaked` (the finalizer backstop freed an unreleased owner) |
+| conditions | `buffer-released-error`, `buffer-read-only-error`, `buffer-bounds-error`, `buffer-limit-exceeded`, `buffer-alignment-unsupported` (restart `use-default-alignment`); warning `buffer-leaked` (the finalizer backstop freed an unreleased owner) |
+
+**Alignment.** `:alignment` is a power of two (else a `type-error`). `:foreign` meets any alignment. `:static` goes through static-vectors, which aligns only on SBCL on Unix:
+- SBCL on Linux and macOS: up to 4096 (below 16 you get 16).
+- SBCL on Windows, CCL, ECL, ABCL and the rest: none.
+- Without `:alignment` nothing changes: static-vectors' default (16 on SBCL).
+
+Where it can't be met, `make-buffer` signals `buffer-alignment-unsupported` (a `buffer-error`; readers `-alignment`, `-kind`) instead of handing back a less aligned buffer. Restart `use-default-alignment` allocates anyway; `static-alignment-supported-p n` asks first. `:lisp` buffers have no stable address and ignore `:alignment`.
 
 **Lifetime rule:** release what you create or slice (`with-buffer`). The finalizer only catches leaks; GC timing knows nothing about foreign memory.
 

@@ -24,6 +24,14 @@
              (format s "~D octets exceed the limit of ~D"
                      (buffer-limit-exceeded-actual c) (buffer-limit-exceeded-limit c)))))
 
+(define-condition buffer-alignment-unsupported (buffer-error)
+  ((alignment :initarg :alignment :reader buffer-alignment-unsupported-alignment)
+   (kind :initarg :kind :reader buffer-alignment-unsupported-kind))
+  (:report (lambda (c s)
+             (format s "A ~(~S~) buffer cannot be ~D-byte aligned on ~A ~A"
+                     (buffer-alignment-unsupported-kind c) (buffer-alignment-unsupported-alignment c)
+                     (lisp-implementation-type) (software-type)))))
+
 (define-condition buffer-leaked (warning)
   ((description :initarg :description :reader buffer-leaked-description))
   (:report (lambda (c s)

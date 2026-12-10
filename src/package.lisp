@@ -20,4 +20,6 @@
    #:buffer-error #:buffer-error-buffer #:buffer-released-error #:buffer-read-only-error
    #:buffer-bounds-error #:buffer-bounds-error-index #:buffer-bounds-error-length
    #:buffer-limit-exceeded #:buffer-limit-exceeded-limit #:buffer-limit-exceeded-actual
+   #:buffer-alignment-unsupported #:buffer-alignment-unsupported-alignment
+   #:buffer-alignment-unsupported-kind #:use-default-alignment #:static-alignment-supported-p
    #:buffer-leaked))
