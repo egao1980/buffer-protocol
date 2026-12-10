@@ -113,3 +113,42 @@
       (with-buffer (b (make-buffer 5 :element-type type :kind :foreign))
         (loop for v in values for i from 0 do (setf (buffer-ref b i) v))
         (ok (equalp (coerce values 'vector) (buffer-to-vector b)) (format nil "~a" type))))))
+
+(defun aligned-p (b align)
+  (zerop (mod (cffi:pointer-address (buffer-pointer b)) align)))
+
+(deftest aligned-static-buffers
+  (if (static-alignment-supported-p 64)
+      (dolist (align '(8 64 4096))
+        (with-buffer (b (make-buffer 100 :element-type :f64 :kind :static :alignment align))
+          (ok (aligned-p b align) (format nil "~d-aligned" align))
+          (ok (= 0d0 (aref (buffer-vector b) 99)) "aref-able, zeroed")
+          (setf (buffer-ref b 99) 1.5d0)
+          (ok (= 1.5d0 (buffer-ref b 99)))))
+      (skip "static-vectors takes no alignment here (SBCL on Unix only)")))
+
+(deftest static-default-alignment-unchanged
+  (with-buffer (b (make-buffer 10 :kind :static))
+    (ok (= 10 (length (buffer-vector b))) "no :alignment, no condition")
+    #+sbcl (ok (aligned-p b 16) "static-vectors' default, 16")))
+
+(deftest static-alignment-unsupported
+  ;; Off SBCL/Unix any alignment; on it, above static-vectors' 4096 cap.
+  (let ((align (if (static-alignment-supported-p 64) 8192 64)))
+    (ok (not (static-alignment-supported-p align)))
+    (ok (signals (make-buffer 4 :kind :static :alignment align) 'buffer-alignment-unsupported))
+    (handler-case (make-buffer 4 :kind :static :alignment align)
+      (buffer-alignment-unsupported (c)
+        (ok (= align (buffer-alignment-unsupported-alignment c)))
+        (ok (eq :static (buffer-alignment-unsupported-kind c)))
+        (ok (typep c 'buffer-error))))
+    (let ((b (handler-bind ((buffer-alignment-unsupported
+                              (lambda (c) (declare (ignore c)) (invoke-restart 'use-default-alignment))))
+               (make-buffer 4 :kind :static :alignment align))))
+      (unwind-protect (ok (= 4 (buffer-length b)) "USE-DEFAULT-ALIGNMENT allocates anyway")
+        (release b)))))
+
+(deftest alignment-must-be-a-power-of-two
+  (dolist (kind '(:static :foreign))
+    (ok (signals (make-buffer 4 :kind kind :alignment 48) 'type-error) (format nil "~a 48" kind))
+    (ok (signals (make-buffer 4 :kind kind :alignment 0) 'type-error) (format nil "~a 0" kind))))
