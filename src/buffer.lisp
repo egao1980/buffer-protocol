@@ -6,7 +6,9 @@
 ;;;   :static  a static-vectors vector (aref-able, a stable address, freed on release);
 ;;;            where static-vectors cannot make that element type (ABCL: only
 ;;;            u8 / u16 / u32), foreign memory with the same stable address and
-;;;            release, and no Lisp vector (BUFFER-VECTOR is NIL),
+;;;            release, and no Lisp vector (BUFFER-VECTOR is NIL); where it
+;;;            cannot make a 0-length one (ABCL: JNA has no 0-byte Memory), an
+;;;            empty Lisp vector plus one foreign byte for the pointer,
 ;;;   :foreign a foreign pointer (released by its owner's release function).
 ;;; Each header is one reference to a shared OWNER; BUFFER-SLICE retains it.
 ;;; The last RELEASE frees the storage. A released header signals
@@ -119,6 +121,26 @@
   #+abcl (member element-type '(:u8 :u16 :u32))
   #-abcl t)
 
+(defun %static-buffer (length element-type lisp-type ie alignment read-only)
+  "A :STATIC buffer: a static vector, or foreign memory where static-vectors
+   cannot make one. ABCL's static vectors sit on a JNA Memory, which refuses
+   size 0 (buffer-protocol#9): a 0-length one is an empty Lisp vector with a
+   1-byte foreign allocation as its stable, non-null pointer."
+  (flet ((foreign (n vector)
+           (multiple-value-bind (p raw) (%foreign-storage n element-type ie t alignment)
+             (%make-buffer :kind :static :element-type element-type :length length
+                           :vector vector :base p
+                           :owner (%owner (lambda () (cffi:foreign-free raw)) "static buffer")
+                           :read-only-p read-only))))
+    (cond ((not (static-vector-element-type-p element-type)) (foreign length nil))
+          #+abcl
+          ((zerop length) (foreign 0 (make-array 0 :element-type lisp-type)))
+          (t (let ((v (%static-vector length lisp-type ie alignment)))
+               (%make-buffer :kind :static :element-type element-type :length length :vector v
+                             :owner (%owner (lambda () (static-vectors:free-static-vector v))
+                                            "static buffer")
+                             :read-only-p read-only))))))
+
 (defun %foreign-storage (length element-type ie initialize alignment)
   "→ pointer to the first element, raw pointer to free: LENGTH ELEMENT-TYPE
    elements of foreign memory, set to IE when INITIALIZE."
@@ -153,16 +175,7 @@
                      :vector (make-array length :element-type lisp-type :initial-element ie)
                      :owner (%owner nil "lisp buffer") :read-only-p read-only))
       (:static
-       (if (static-vector-element-type-p element-type)
-           (let ((v (%static-vector length lisp-type ie (%static-alignment alignment))))
-             (%make-buffer :kind :static :element-type element-type :length length :vector v
-                           :owner (%owner (lambda () (static-vectors:free-static-vector v)) "static buffer")
-                           :read-only-p read-only))
-           (multiple-value-bind (p raw)
-               (%foreign-storage length element-type ie t (%static-alignment alignment))
-             (%make-buffer :kind :static :element-type element-type :length length :base p
-                           :owner (%owner (lambda () (cffi:foreign-free raw)) "static buffer")
-                           :read-only-p read-only))))
+       (%static-buffer length element-type lisp-type ie (%static-alignment alignment) read-only))
       (:foreign
        (multiple-value-bind (p raw) (%foreign-storage length element-type ie initialize alignment)
          (%make-buffer :kind :foreign :element-type element-type :length length :base p
@@ -298,9 +311,8 @@
   (let ((off (* (buffer-offset b) (element-size (buffer-element-type b)))))
     (ecase (buffer-kind b)
       (:foreign (cffi:inc-pointer (buffer-base b) off))
-      (:static (cffi:inc-pointer (if (buffer-vector b)
-                                     (static-vectors:static-vector-pointer (buffer-vector b))
-                                     (buffer-base b))
+      (:static (cffi:inc-pointer (or (buffer-base b)
+                                     (static-vectors:static-vector-pointer (buffer-vector b)))
                                  off))
       (:lisp (error 'buffer-error :buffer b)))))
 
