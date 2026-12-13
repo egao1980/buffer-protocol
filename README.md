@@ -49,6 +49,7 @@ Where it can't be met, `make-buffer` signals `buffer-alignment-unsupported` (a `
 
 **Implementations:** SBCL, CCL, ECL as specialized vectors. ABCL stores floats and 64-bit integers boxed in Lisp arrays, so its copies fall back to per-element loops; its zero-copy route (FFM `MemorySegment` / direct `ByteBuffer`) is planned, see the research doc. ABCL details:
 - `:static` is a static vector for `:u8 :u16 :u32` only (static-vectors makes nio buffers over JNA memory for those). Other element types get foreign memory: same stable address, release, `buffer-ref` and `buffer-pointer`, but `buffer-vector` is `nil`. `(static-vector-element-type-p type)` says which (#4).
+- A 0-length `:static` buffer is an empty Lisp vector with a 1-byte foreign allocation behind `buffer-pointer` (JNA has no 0-byte `Memory`, #9). Same as elsewhere: length 0, non-null pointer, freed on release.
 - `with-buffer-pointer` on a `:lisp` buffer hands out a pointer to a foreign copy, written back after the body (Java arrays have no address). Bulk copies use one memcpy for `:u8` only: cffi-abcl reads `(unsigned-byte 16 / 32)` back through a signed view.
 - Needs trivial-features 1.0.1 or later in the lock (`:64-bit` on a 64-bit JVM; 1.0 made CFFI's `:size` 4 bytes there, so `memcpy` got a cut length). Its asd has no `:version`, so the dependency cannot say so.
 
