@@ -98,6 +98,50 @@
       (ok (= 300 (aref v 2)) "same storage")
       (ok (equalp #(300 4 5) (buffer-to-vector b))))))
 
+(deftest wrap-vector-checks-its-view
+  ;; #11: a view past the vector, a negative one or a wider element type
+  ;; would let the pointer paths read and write outside the vector
+  (let ((v (make-array 8 :element-type '(unsigned-byte 8) :initial-element 7)))
+    (ok (signals (wrap-vector v :end 4096) 'buffer-bounds-error) ":end past the vector")
+    (ok (signals (wrap-vector v :start 6 :end 2) 'buffer-bounds-error) ":start after :end")
+    (ok (signals (wrap-vector v :start 9) 'buffer-bounds-error) ":start past the vector")
+    (ok (signals (wrap-vector v :start -1) 'buffer-bounds-error) "negative :start")
+    (ok (signals (wrap-vector v :element-type :u64) 'type-error) "a wider element type")
+    (ok (signals (wrap-vector v :element-type :u16) 'type-error) "a wider element type")
+    (ok (signals (wrap-vector (make-array 4 :element-type '(unsigned-byte 32)) :element-type :u8)
+                 'type-error)
+        "a narrower element type")
+    (ok (signals (wrap-vector (list 1 2 3)) 'type-error) "not a vector")
+    (testing "valid views still work"
+      (with-buffer (b (wrap-vector v :start 8))
+        (ok (= 0 (buffer-length b))))
+      (with-buffer (b (wrap-vector v :start 2 :end 8))
+        (ok (= 6 (buffer-length b))))
+      (with-buffer (b (wrap-vector v :element-type :u8))
+        (ok (= 8 (buffer-byte-length b))))
+      (with-buffer (b (wrap-vector (make-array 4 :element-type '(unsigned-byte 32) :initial-element 1)
+                                   :element-type :u32))
+        (ok (= 16 (buffer-byte-length (buffer-copy b))))))))
+
+(deftest wrap-foreign-checks-its-length
+  (ok (signals (wrap-foreign (cffi:null-pointer) -1) 'type-error))
+  (ok (signals (wrap-foreign (cffi:null-pointer) 1.5) 'type-error)))
+
+(deftest buffer-vector-after-release
+  ;; #12: no use of the freed static vector
+  (dolist (kind '(:lisp :static))
+    (let ((b (make-buffer 4 :kind kind)))
+      (release b)
+      (ok (signals (buffer-vector b) 'buffer-released-error)
+          (format nil "~(~a~) buffer" kind))))
+  (let* ((b (make-buffer 4 :kind :static))
+         (s (buffer-slice b 1)))
+    (release b)
+    (ok (buffer-vector s) "a live slice still has the vector")
+    (release s)
+    (ok (signals (buffer-vector s) 'buffer-released-error)))
+  (ok (null (fboundp '(setf buffer-vector))) "not SETF-able from outside"))
+
 (deftest pointers-and-copies
   (with-buffer (lisp (make-buffer 4 :element-type :u32))
     (ok (signals (buffer-pointer lisp) 'buffer-error) "a :lisp buffer has no stable pointer")
