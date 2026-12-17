@@ -27,13 +27,13 @@ Typed, sliceable buffers and bulk copies for [cl-stack](https://github.com/egao1
 |--|--|
 | element types | `:u8 :i8 :u16 :i16 :u32 :i32 :u64 :i64 :f32 :f64` (Arrow / C names) |
 | `make-buffer n &key element-type kind initial-element read-only` | `:lisp` (GC), `:static` (static-vectors: `aref`-able, stable address), `:foreign` (`foreign-alloc`) |
-| `wrap-vector v &key start end` / `wrap-foreign ptr n &key release owner` | views over existing storage, no copy; `release` runs with the last reference; `:owner buf` shares `buf`'s owner instead (many views of one foreign allocation, e.g. an imported Arrow array, freed once) |
+| `wrap-vector v &key start end` / `wrap-foreign ptr n &key release owner` | views over existing storage, no copy; `wrap-vector` checks `0 <= start <= end <= (length v)` (`buffer-bounds-error`) and that `:element-type` has the vector's element size (`type-error`); `wrap-foreign` needs `n >= 0` (0.3.3, #11); `release` runs with the last reference; `:owner buf` shares `buf`'s owner instead (many views of one foreign allocation, e.g. an imported Arrow array, freed once) |
 | `make-buffer … :kind :foreign :alignment 64 :initialize nil` | aligned foreign memory, optionally left uninitialized for a bulk copy |
 | `make-buffer … :kind :static :alignment 64` | aligned static vector where `static-alignment-supported-p`, else `buffer-alignment-unsupported` (below) |
 | `buffer-reference-count` | references still held on a buffer's owner |
 | `buffer-slice b start end` | a view sharing storage and owner (retains it) |
 | `retain` / `release` / `with-buffer` | one reference per header; the last release frees `:static` / `:foreign` storage |
-| `buffer-ref` / `(setf buffer-ref)`, `buffer-vector` | element access; the raw Lisp vector of `:lisp` / `:static` buffers (offset in `buffer-offset`; `nil` for an ABCL `:static` buffer that is foreign memory, see below) |
+| `buffer-ref` / `(setf buffer-ref)`, `buffer-vector` | element access; the raw Lisp vector of `:lisp` / `:static` buffers (`buffer-released-error` once released, read-only from 0.3.3, #12; offset in `buffer-offset`; `nil` for an ABCL `:static` buffer that is foreign memory, see below) |
 | `buffer-to-vector`, `buffer-copy b &key kind` | one bulk copy out |
 | `buffer-pointer` (`:static` / `:foreign`), `with-buffer-pointer` | a foreign pointer; `:lisp` buffers are pinned for the body only (never block in it) |
 | conditions | `buffer-released-error`, `buffer-read-only-error`, `buffer-bounds-error`, `buffer-limit-exceeded`, `buffer-alignment-unsupported` (restart `use-default-alignment`); warning `buffer-leaked` (the finalizer backstop freed an unreleased owner) |

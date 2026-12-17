@@ -1,5 +1,5 @@
 (defsystem "buffer-protocol"
-  :version "0.3.2"
+  :version "0.3.3"
   :description "Typed, sliceable, Lisp / static / foreign-backed buffers and bulk copies for cl-stack"
   :author "Nikolai Matiushev"
   :license "MIT"

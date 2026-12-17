@@ -25,10 +25,11 @@
 (defstruct (owner (:constructor %make-owner (state)))
   state)
 
-(defstruct (buffer (:constructor %make-buffer) (:predicate bufferp))
+(defstruct (buffer (:constructor %make-buffer
+                                 (&key kind element-type ((:vector storage)) base offset length owner read-only-p)) (:predicate bufferp))
   (kind :lisp :type (member :lisp :static :foreign) :read-only t)
   (element-type :u8 :read-only t)
-  (vector nil)
+  (storage nil :read-only t)
   (base nil)
   (offset 0 :type fixnum :read-only t)
   (length 0 :type fixnum :read-only t)
@@ -183,10 +184,23 @@
                        :read-only-p read-only))))))
 
 (defun wrap-vector (vector &key element-type (start 0) end read-only)
-  "A :LISP buffer over VECTOR[START, END) without copying. ELEMENT-TYPE defaults to VECTOR's."
-  (let ((type (or element-type (element-type-of-vector vector)
-                  (error 'type-error :datum vector :expected-type 'specialized-vector)))
-        (end (or end (length vector))))
+  "A :LISP buffer over VECTOR[START, END) without copying. ELEMENT-TYPE defaults to VECTOR's.
+   START and END must lie in VECTOR (BUFFER-BOUNDS-ERROR), and ELEMENT-TYPE must
+   have the element size of VECTOR's own type (TYPE-ERROR): the pointer paths
+   copy BUFFER-BYTE-LENGTH octets from the vector."
+  (check-type vector vector)
+  (let* ((own (element-type-of-vector vector))
+         (type (or element-type own
+                   (error 'type-error :datum vector :expected-type 'specialized-vector)))
+         (size (length vector))
+         (end (or end size)))
+    (check-type start integer)
+    (check-type end integer)
+    (unless (<= 0 start end size)
+      (error 'buffer-bounds-error :buffer nil :length size
+                                  :index (if (<= 0 start size) end start)))
+    (when (and own (/= (element-size type) (element-size own)))
+      (error 'type-error :datum vector :expected-type (list 'vector (element-lisp-type type))))
     (%make-buffer :kind :lisp :element-type type :vector vector :offset start
                   :length (- end start) :owner (%owner nil "wrapped vector") :read-only-p read-only)))
 
@@ -199,6 +213,7 @@
    retains it: many views of different types and addresses (an imported
    Arrow array's buffers) then free their producer's memory once, with the
    last release. RELEASE and OWNER are exclusive."
+  (check-type length (integer 0))
   (when (and owner release)
     (error 'buffer-error :buffer owner))
   (let ((shared (when owner (buffer-owner (retain owner)))))
@@ -216,6 +231,12 @@
   (when (buffer-released-p b)
     (error 'buffer-released-error :buffer b))
   b)
+
+(defun buffer-vector (b)
+  "The Lisp vector under B (:LISP and most :STATIC buffers), or NIL. Its
+elements from BUFFER-OFFSET on are B's. A released B signals
+BUFFER-RELEASED-ERROR: the storage may already be freed."
+  (buffer-storage (%check b)))
 
 (defun retain (b)
   "Add a reference to B's owner. Returns B."
@@ -256,7 +277,7 @@
       (error 'buffer-bounds-error :buffer b :index (if (< start 0) start end) :length (buffer-length b)))
     (retain b)
     (%make-buffer :kind (buffer-kind b) :element-type (buffer-element-type b)
-                  :vector (buffer-vector b) :base (buffer-base b)
+                  :vector (buffer-storage b) :base (buffer-base b)
                   :offset (+ (buffer-offset b) start) :length (- end start)
                   :owner (buffer-owner b) :read-only-p (buffer-read-only-p b))))
 
@@ -280,7 +301,7 @@
 (defun buffer-ref (b i)
   (%check b)
   (let ((j (%index b i))
-        (v (buffer-vector b)))
+        (v (buffer-storage b)))
     (if v
         (aref v j)
         (%foreign-case (buffer-element-type b) (buffer-base b) j))))
@@ -290,7 +311,7 @@
   (when (buffer-read-only-p b)
     (error 'buffer-read-only-error :buffer b))
   (let ((j (%index b i))
-        (v (buffer-vector b)))
+        (v (buffer-storage b)))
     (if v
         (setf (aref v j) value)
         (%foreign-case (buffer-element-type b) (buffer-base b) j value))))
@@ -298,11 +319,11 @@
 (defun buffer-to-vector (b)
   "A fresh specialized vector with B's elements (one bulk copy)."
   (%check b)
-  (if (null (buffer-vector b))
+  (if (null (buffer-storage b))
       (foreign-to-vector (cffi:inc-pointer (buffer-base b)
                                            (* (buffer-offset b) (element-size (buffer-element-type b))))
                          (buffer-length b) :element-type (buffer-element-type b))
-      (subseq (buffer-vector b) (buffer-offset b) (+ (buffer-offset b) (buffer-length b)))))
+      (subseq (buffer-storage b) (buffer-offset b) (+ (buffer-offset b) (buffer-length b)))))
 
 (defun buffer-pointer (b)
   "A stable foreign pointer to B's first element (:STATIC and :FOREIGN only;
@@ -312,7 +333,7 @@
     (ecase (buffer-kind b)
       (:foreign (cffi:inc-pointer (buffer-base b) off))
       (:static (cffi:inc-pointer (or (buffer-base b)
-                                     (static-vectors:static-vector-pointer (buffer-vector b)))
+                                     (static-vectors:static-vector-pointer (buffer-storage b)))
                                  off))
       (:lisp (error 'buffer-error :buffer b)))))
 
@@ -325,7 +346,7 @@
        (flet ((,thunk (,var) ,@body))
          (if (eq (buffer-kind ,buf) :lisp)
              #-abcl
-             (cffi:with-pointer-to-vector-data (,ptr (buffer-vector ,buf))
+             (cffi:with-pointer-to-vector-data (,ptr (buffer-storage ,buf))
                (,thunk (cffi:inc-pointer ,ptr (* (buffer-offset ,buf)
                                                  (element-size (buffer-element-type ,buf))))))
              #+abcl (%call-with-copied-data ,buf #',thunk)
@@ -338,7 +359,7 @@
    no address (cffi-abcl copies too, but u16 / u32 back through a signed view,
    and ABCL boxes the other non-byte types)."
   (let* ((type (buffer-element-type b))
-         (vector (buffer-vector b))
+         (vector (buffer-storage b))
          (start (buffer-offset b))
          (n (buffer-length b))
          (p (cffi:foreign-alloc :uint8 :count (max 1 (* n (element-size type))))))
