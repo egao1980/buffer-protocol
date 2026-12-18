@@ -53,7 +53,33 @@ Where it can't be met, `make-buffer` signals `buffer-alignment-unsupported` (a `
 - `with-buffer-pointer` on a `:lisp` buffer hands out a pointer to a foreign copy, written back after the body (Java arrays have no address). Bulk copies use one memcpy for `:u8` only: cffi-abcl reads `(unsigned-byte 16 / 32)` back through a signed view.
 - Needs trivial-features 1.0.1 or later in the lock (`:64-bit` on a 64-bit JVM; 1.0 made CFFI's `:size` 4 bytes there, so `memcpy` got a cut length). Its asd has no `:version`, so the dependency cannot say so.
 
-Used by arrow-protocol's C Data Interface (`arrow-protocol/c-data`). Not yet: pooled buffers (http2's pool folds in later), I/O integration.
+Used by arrow-protocol's C Data Interface (`arrow-protocol/c-data`).
+
+## In-memory octet streams
+
+Use ordinary binary stream operations to read from an octet vector or collect
+output in memory (0.4.0).
+
+```lisp
+(let ((bytes (stack-buffer:with-output-to-octets (out)
+               (write-byte 255 out)
+               (write-sequence #(0 17 42) out))))
+  (stack-buffer:with-input-from-octets (in bytes :start 1 :end 3)
+    (stack-buffer:read-stream-octets in)))  ; → #(0 17)
+```
+
+`make-octet-input-stream` borrows a vector of `(unsigned-byte 8)`. Changes to
+unread bytes are visible through the stream. The range includes `:start`
+(default 0) and excludes `:end` (default the vector length). An empty range
+is valid. Reversed or out-of-range indices signal `buffer-bounds-error`.
+
+`make-octet-output-stream` collects bytes until `get-output-stream-octets`
+returns them as a simple octet vector and empties the stream. You can keep
+writing to the stream without changing earlier results.
+
+Both macros close their stream on every exit. `with-input-from-octets`
+returns all values of its body. `with-output-to-octets` returns the collected
+octets on normal exit.
 
 ## License
 
