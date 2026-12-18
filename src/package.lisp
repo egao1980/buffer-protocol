@@ -16,6 +16,9 @@
    ;; octet builder
    #:octet-builder #:make-octet-builder #:builder-length #:builder-append #:builder-append-foreign
    #:builder-octets #:builder-reset #:read-stream-octets
+   ;; octet streams
+   #:make-octet-input-stream #:make-octet-output-stream #:get-output-stream-octets
+   #:with-input-from-octets #:with-output-to-octets
    ;; conditions
    #:buffer-error #:buffer-error-buffer #:buffer-released-error #:buffer-read-only-error
    #:buffer-bounds-error #:buffer-bounds-error-index #:buffer-bounds-error-length

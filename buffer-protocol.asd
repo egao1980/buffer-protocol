@@ -1,9 +1,9 @@
 (defsystem "buffer-protocol"
-  :version "0.3.3"
+  :version "0.4.0"
   :description "Typed, sliceable, Lisp / static / foreign-backed buffers and bulk copies for cl-stack"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("cffi" "static-vectors" "trivial-garbage" "bordeaux-threads")
+  :depends-on ("cffi" "static-vectors" "trivial-garbage" "bordeaux-threads" "trivial-gray-streams")
   :serial t
   :pathname "src"
   :components ((:file "package")
@@ -11,7 +11,8 @@
                (:file "element-types")
                (:file "copy")
                (:file "buffer")
-               (:file "builder"))
+               (:file "builder")
+               (:file "octet-streams"))
   :in-order-to ((test-op (test-op "buffer-protocol/tests"))))
 
 (defsystem "buffer-protocol/tests"
