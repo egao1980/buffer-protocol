@@ -83,3 +83,16 @@
       (write-byte 42 out)
       (ok (equalp #(42) (get-output-stream-octets out)))
       (ok (equalp first #(255 1 2))))))
+
+;; A caller specialises its own generic function on the exported classes.
+(defgeneric stream-direction (stream)
+  (:method ((stream stream)) :other)
+  (:method ((stream buffer-protocol:octet-input-stream)) :input)
+  (:method ((stream buffer-protocol:octet-output-stream)) :output))
+
+(deftest octet-stream-classes-dispatch
+  (with-open-stream (in (buffer-protocol:make-octet-input-stream (octets 1 2)))
+    (ok (eq :input (stream-direction in))))
+  (with-open-stream (out (buffer-protocol:make-octet-output-stream))
+    (ok (eq :output (stream-direction out))))
+  (ok (eq :other (stream-direction (make-broadcast-stream)))))

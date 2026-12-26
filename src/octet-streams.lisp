@@ -14,7 +14,9 @@
 (defclass octet-input-stream (octet-stream trivial-gray-streams:fundamental-binary-input-stream)
   ((data :initarg :data)
    (pos :initarg :start)
-   (limit :initarg :end)))
+   (limit :initarg :end))
+  (:documentation "The stream MAKE-OCTET-INPUT-STREAM returns. Reading it never waits.
+Specialize methods on it; make one only with MAKE-OCTET-INPUT-STREAM."))
 
 (defun make-octet-input-stream (octets &key (start 0) end)
   "Read from OCTETS[START, END) without copying. END defaults to the length."
@@ -49,7 +51,9 @@
       (+ start n))))
 
 (defclass octet-output-stream (octet-stream trivial-gray-streams:fundamental-binary-output-stream)
-  ((builder :initform (make-octet-builder))))
+  ((builder :initform (make-octet-builder)))
+  (:documentation "The stream MAKE-OCTET-OUTPUT-STREAM returns.
+Specialize methods on it; make one only with MAKE-OCTET-OUTPUT-STREAM."))
 
 (defun make-octet-output-stream ()
   "Collect binary output for GET-OUTPUT-STREAM-OCTETS."
