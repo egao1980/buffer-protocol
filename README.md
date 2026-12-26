@@ -77,6 +77,10 @@ is valid. Reversed or out-of-range indices signal `buffer-bounds-error`.
 returns them as a simple octet vector and empties the stream. You can keep
 writing to the stream without changing earlier results.
 
+The classes `octet-input-stream` and `octet-output-stream` are exported for
+type dispatch (0.5.0): specialize your own methods on them, for example a bulk
+read on the input stream, which never waits.
+
 Both macros close their stream on every exit. `with-input-from-octets`
 returns all values of its body. `with-output-to-octets` returns the collected
 octets on normal exit.

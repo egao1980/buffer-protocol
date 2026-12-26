@@ -19,6 +19,8 @@
    ;; octet streams
    #:make-octet-input-stream #:make-octet-output-stream #:get-output-stream-octets
    #:with-input-from-octets #:with-output-to-octets
+   #:octet-input-stream
+   #:octet-output-stream
    ;; conditions
    #:buffer-error #:buffer-error-buffer #:buffer-released-error #:buffer-read-only-error
    #:buffer-bounds-error #:buffer-bounds-error-index #:buffer-bounds-error-length
