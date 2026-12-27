@@ -54,17 +54,27 @@
         (fill (octet-builder-fill b)))
     (if (= fill (length storage)) storage (subseq storage 0 fill))))
 
-(defun read-stream-octets (stream &key max (chunk 65536) (initial-size chunk))
-  "All remaining octets of binary STREAM as a simple octet vector, read
-   straight into the result's storage. More than MAX octets signals
-   BUFFER-LIMIT-EXCEEDED (with the count read so far)."
-  (let ((b (make-octet-builder initial-size)))
+(defun read-stream-octets (stream &key max (on-max :error) (chunk 65536) (initial-size chunk))
+  "The remaining octets of binary STREAM as a simple octet vector, read
+   straight into the result's storage, and whether they were cut. What happens
+   when there are more than MAX octets is ON-MAX: :ERROR signals
+   BUFFER-LIMIT-EXCEEDED (with the count read so far); :TRUNCATE returns the
+   first MAX octets and T. :TRUNCATE takes at most one octet past MAX from
+   STREAM, to tell a cut from an exact fit; on a pipe or socket it waits for
+   that octet or the end."
+  (check-type on-max (member :error :truncate))
+  (let ((b (make-octet-builder initial-size))
+        (stop (and max (eq on-max :truncate) (1+ max))))
     (loop
-      (let* ((storage (%ensure b chunk))
-             (fill (octet-builder-fill b))
-             (end (read-sequence storage stream :start fill :end (+ fill chunk))))
+      (let* ((fill (octet-builder-fill b))
+             (count (if stop (min chunk (- stop fill)) chunk))
+             (storage (%ensure b count))
+             (end (read-sequence storage stream :start fill :end (+ fill count))))
         (when (= end fill) (return))
         (setf (octet-builder-fill b) end)
         (when (and max (> end max))
-          (error 'buffer-limit-exceeded :limit max :actual end))))
-    (builder-octets b)))
+          (when (eq on-max :error)
+            (error 'buffer-limit-exceeded :limit max :actual end))
+          (setf (octet-builder-fill b) max)
+          (return-from read-stream-octets (values (builder-octets b) t)))))
+    (values (builder-octets b) nil)))

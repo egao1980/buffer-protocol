@@ -10,7 +10,8 @@ Typed, sliceable buffers and bulk copies for [cl-stack](https://github.com/egao1
 (stack-buffer:vector-to-foreign vector ptr)
 
 ;; accumulate octets without VECTOR-PUSH-EXTEND per byte
-(stack-buffer:read-stream-octets stream :max (* 64 1024 1024))
+(stack-buffer:read-stream-octets stream :max (* 64 1024 1024))  ; more: buffer-limit-exceeded
+(stack-buffer:read-stream-octets stream :max 4096 :on-max :truncate) ; → first 4096 octets, cut-p
 (let ((b (stack-buffer:make-octet-builder)))
   (stack-buffer:builder-append b chunk :start 0 :end n)
   (stack-buffer:builder-append-foreign b ptr n)
@@ -35,6 +36,7 @@ Typed, sliceable buffers and bulk copies for [cl-stack](https://github.com/egao1
 | `retain` / `release` / `with-buffer` | one reference per header; the last release frees `:static` / `:foreign` storage |
 | `buffer-ref` / `(setf buffer-ref)`, `buffer-vector` | element access; the raw Lisp vector of `:lisp` / `:static` buffers (`buffer-released-error` once released, read-only from 0.3.3, #12; offset in `buffer-offset`; `nil` for an ABCL `:static` buffer that is foreign memory, see below) |
 | `buffer-to-vector`, `buffer-copy b &key kind` | one bulk copy out |
+| `read-stream-octets stream &key max on-max chunk` | the rest of a binary stream. Over `:max`: `:on-max :error` (default) signals `buffer-limit-exceeded`; `:truncate` (0.6.0, #16) returns the first `:max` octets and `t`, and takes at most one more octet from the stream |
 | `buffer-pointer` (`:static` / `:foreign`), `with-buffer-pointer` | a foreign pointer; `:lisp` buffers are pinned for the body only (never block in it) |
 | conditions | `buffer-released-error`, `buffer-read-only-error`, `buffer-bounds-error`, `buffer-limit-exceeded`, `buffer-alignment-unsupported` (restart `use-default-alignment`); warning `buffer-leaked` (the finalizer backstop freed an unreleased owner) |
 

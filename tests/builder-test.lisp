@@ -34,6 +34,35 @@
                  'buffer-limit-exceeded))
     (ok (= 0 (length (read-stream-octets (make-instance 'chunky-stream :data (octets))))))))
 
+(deftest read-stream-octets-truncates
+  (let ((data (make-array 5000 :element-type '(unsigned-byte 8))))
+    (dotimes (i (length data)) (setf (aref data i) (mod (* i 7) 256)))
+    (flet ((check (max chunk expected-length expected-cut expected-read)
+             (let ((in (make-instance 'chunky-stream :data data)))
+               (multiple-value-bind (octets cut)
+                   (read-stream-octets in :max max :on-max :truncate :chunk chunk)
+                 (ok (and (typep octets '(simple-array (unsigned-byte 8) (*)))
+                          (equalp octets (subseq data 0 expected-length))
+                          (eq cut expected-cut)
+                          (= expected-read (slot-value in 'pos)))
+                     (format nil "max ~a, chunk ~a: ~a octets, cut ~a, ~a read"
+                             max chunk (length octets) cut (slot-value in 'pos)))))))
+      ;; never more than one octet past MAX is taken from the stream
+      (check 2500 65536 2500 t 2501)
+      (check 2500 100 2500 t 2501)
+      (check 2499 100 2499 t 2500)
+      (check 0 65536 0 t 1)
+      (check 4999 65536 4999 t 5000)
+      ;; an exact fit is not cut
+      (check 5000 65536 5000 nil 5000)
+      (check 5001 65536 5000 nil 5000)
+      (check nil 65536 5000 nil 5000)))
+  (ok (null (nth-value 1 (read-stream-octets (make-instance 'chunky-stream :data (octets 1 2))
+                                             :max 2)))
+      "the default mode never reports a cut")
+  (ok (signals (read-stream-octets (make-instance 'chunky-stream :data (octets 1)) :on-max :cut)
+               'type-error)))
+
 (deftest scoped-octet-streams
   (let ((calls 0)
         (source (make-array 8193 :element-type '(unsigned-byte 8) :initial-element 17)))
