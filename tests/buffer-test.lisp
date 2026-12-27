@@ -47,6 +47,17 @@
             (ok (equal values (coerce (buffer-to-vector c) 'list))
                 (format nil "a :lisp ~a copied to :static" type))))))))
 
+(deftest static-pointer-survives-gc
+  ;; #20: on ABCL the pointer of a static vector was lost at a GC
+  (dolist (type '(:u8 :u16 :u32))
+    (with-buffer (b (make-buffer 8 :element-type type :kind :static :initial-element 7))
+      (let ((address (cffi:pointer-address (buffer-pointer b))))
+        (loop repeat 5 do (trivial-garbage:gc :full t) (sleep 0.1))
+        (ok (eql address (cffi:pointer-address (buffer-pointer b)))
+            (format nil ":static ~a keeps its address over a GC" type))
+        (setf (cffi:mem-aref (buffer-pointer b) (element-cffi-type type) 3) 9)
+        (ok (eql 9 (buffer-ref b 3)) (format nil ":static ~a: Lisp still sees foreign writes" type))))))
+
 (deftest slices-share-storage
   (dolist (kind '(:lisp :static :foreign))
     (with-buffer (b (make-buffer 10 :element-type :i32 :kind kind))
