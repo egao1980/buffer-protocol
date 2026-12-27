@@ -26,6 +26,11 @@
       (incf pos n)
       (+ start n))))
 
+;;; #22: the reason BUFFER-PROTOCOL/OCTETS exists.
+(deftest octets-system-loads-no-cffi
+  (ok (equal '("trivial-gray-streams")
+             (asdf:system-depends-on (asdf:find-system "buffer-protocol/octets")))))
+
 (deftest read-stream-octets-and-limit
   (let ((data (make-array 250003 :element-type '(unsigned-byte 8))))
     (dotimes (i (length data)) (setf (aref data i) (mod (* i 7) 256)))

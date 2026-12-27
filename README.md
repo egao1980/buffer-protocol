@@ -57,6 +57,14 @@ Where it can't be met, `make-buffer` signals `buffer-alignment-unsupported` (a `
 
 Used by arrow-protocol's C Data Interface (`arrow-protocol/c-data`).
 
+## Without cffi: `buffer-protocol/octets`
+
+The octet builder (all but `builder-append-foreign`), `read-stream-octets`, the
+in-memory octet streams and the conditions are plain Lisp. A library that needs
+only those depends on `"buffer-protocol/octets"` (0.7.0, #22), which loads
+trivial-gray-streams and nothing else. The package is the same; `buffer-protocol`
+builds on it.
+
 ## In-memory octet streams
 
 Use ordinary binary stream operations to read from an octet vector or collect
