@@ -1,16 +1,30 @@
 (defsystem "buffer-protocol"
-  :version "0.6.1"
+  :version "0.7.0"
   :description "Typed, sliceable, Lisp / static / foreign-backed buffers and bulk copies for cl-stack"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("cffi" (:version "static-vectors" "1.9.3.2") "trivial-garbage" "bordeaux-threads" "trivial-gray-streams")
+  :depends-on ("buffer-protocol/octets" "cffi" (:version "static-vectors" "1.9.3.2")
+               "trivial-garbage" "bordeaux-threads")
+  :serial t
+  :pathname "src"
+  :components ((:file "element-types")
+               (:file "copy")
+               (:file "buffer")
+               (:file "builder-foreign"))
+  :in-order-to ((test-op (test-op "buffer-protocol/tests"))))
+
+(defsystem "buffer-protocol/octets"
+  ;; The part in plain Lisp, for systems that are to load without cffi (#22).
+  ;; Same package; its names for buffers and foreign copies come with the system above.
+  :version "0.7.0"
+  :description "Octet builder, read-stream-octets and in-memory octet streams, without cffi"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("trivial-gray-streams")
   :serial t
   :pathname "src"
   :components ((:file "package")
                (:file "conditions")
-               (:file "element-types")
-               (:file "copy")
-               (:file "buffer")
                (:file "builder")
                (:file "octet-streams"))
   :in-order-to ((test-op (test-op "buffer-protocol/tests"))))
